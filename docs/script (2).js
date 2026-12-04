@@ -324,13 +324,30 @@ updateActiveNav();
 })();
 
 /* =========================================================================
-   GRÁFICO 2 (DANITZA): PROMEDIO DE CALIDAD POR COMUNA (Vega-Lite)
+   GRÁFICO 2 (DANITZA V2): PROMEDIO DE CALIDAD POR COMUNA (Vega-Lite)
    ========================================================================= */
-(function initDanitzaChart() {
+(async function initDanitzaChart() {
+  const visEl = document.getElementById("vis");
+
+  try {
+    await Promise.all([
+      document.fonts.load("400 12px Montserrat"),
+      document.fonts.load("600 12px Montserrat"),
+      document.fonts.load("700 12px Montserrat"),
+      document.fonts.load("800 12px Montserrat")
+    ]);
+  } catch (e) {}
+
   function colorForCalidad(val) {
     if (val < 40) return "#602C2C";
     if (val < 58) return "#8C5A2B";
     return "#4F6815";
+  }
+
+  function categoriaForCalidad(val) {
+    if (val < 40) return "Baja";
+    if (val < 58) return "Media";
+    return "Alta";
   }
 
   function makeHandPlantDataUri(strokeColor) {
@@ -347,98 +364,118 @@ updateActiveNav();
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
-  const orderedComunas = [...rawData]
-    .sort((a, b) => b.CALIDAD - a.CALIDAD)
-    .map(d => d.COMUNA);
-
   const step = 10;
+  const orderedComunas = [...rawData].sort((a, b) => b.CALIDAD - a.CALIDAD).map(d => d.COMUNA);
   const pictogramRows = [];
-  rawData.forEach(d => {
+  const rowData = rawData.map(d => {
     const count = Math.max(1, Math.round(d.CALIDAD / step));
-    const hexColor = colorForCalidad(d.CALIDAD);
-    const iconUri = makeHandPlantDataUri(hexColor);
+    const iconUri = makeHandPlantDataUri(colorForCalidad(d.CALIDAD));
     for (let i = 0; i < count; i++) {
-      pictogramRows.push({
-        COMUNA: d.COMUNA,
-        CALIDAD: d.CALIDAD,
-        ICONOS_MOSTRADOS: count,
-        UNIDAD_PUNTOS: (i + 0.5) * step,
-        ICONO_URL: iconUri
-      });
+      pictogramRows.push({ COMUNA: d.COMUNA, UNIDAD_PUNTOS: (i + 0.5) * step, ICONO_URL: iconUri });
     }
+    return {
+      COMUNA: d.COMUNA,
+      CALIDAD: d.CALIDAD,
+      CALIDAD_TXT: d.CALIDAD.toFixed(1) + " de 100",
+      CATEGORIA: categoriaForCalidad(d.CALIDAD),
+      ICONOS: count,
+      COLOR: colorForCalidad(d.CALIDAD),
+      LABEL_X: Math.max(d.CALIDAD, (count - 0.5) * step + 3.2)
+    };
   });
 
-  const visEl = document.getElementById("vis");
-  const chartWidth = Math.max(480, Math.min(760, (visEl.parentElement.clientWidth || 720) - 180));
+  const yEnc = {
+    field: "COMUNA", type: "nominal", sort: orderedComunas, title: null,
+    axis: { grid: false, labelFontSize: 11, labelPadding: 6, domain: false, ticks: false }
+  };
+  const xScale = { domain: [0, 100], nice: false };
+  const xEnc = (field, axis) => ({ field: field, type: "quantitative", title: null, scale: xScale, axis: axis });
+  // Opacidad: al pasar el cursor por una fila, las demás se atenuan
+  const dim = (hi, lo) => ({ condition: { param: "hover", value: hi }, value: lo });
 
   const spec = {
-    "$schema": "https://vega.github.io/schema/vega-lite/v5.20.1.json",
-    "background": "#FAF7F2",
-    "padding": { "top": 12, "left": 16, "right": 24, "bottom": 16 },
-    "width": chartWidth,
-    "height": 860,
-    "config": {
-      "view": { "stroke": null },
-      "font": "Montserrat",
-      "axis": {
-        "labelFont": "Montserrat",
-        "titleFont": "Montserrat",
-        "labelColor": "#602C2C",
-        "titleColor": "#602C2C",
-        "domainColor": "#602C2C",
-        "tickColor": "#602C2C",
-        "gridColor": "rgba(96, 44, 44, 0.14)",
-        "gridWidth": 1
+    $schema: "https://vega.github.io/schema/vega-lite/v5.20.1.json",
+    background: "#FAF7F2",
+    padding: { top: 8, left: 8, right: 24, bottom: 8 },
+    width: "container",
+    height: { step: 26 },
+    autosize: { type: "fit-x", contains: "padding" },
+    config: {
+      view: { stroke: null },
+      font: "Montserrat",
+      axis: {
+        labelFont: "Montserrat", titleFont: "Montserrat",
+        labelColor: "#602C2C", titleColor: "#602C2C",
+        domainColor: "#602C2C", tickColor: "#602C2C",
+        gridColor: "rgba(96, 44, 44, 0.14)", gridWidth: 1
       }
     },
-    "data": {
-      "values": pictogramRows
-    },
-    "mark": {
-      "type": "image",
-      "width": 15,
-      "height": 15
-    },
-    "encoding": {
-      "y": {
-        "field": "COMUNA",
-        "type": "nominal",
-        "sort": orderedComunas,
-        "title": "Comuna (mayor a menor calidad)",
-        "axis": {
-          "grid": true,
-          "labelFontSize": 10.5,
-          "titleFontSize": 12,
-          "titleFontWeight": 700
+    datasets: { rows: rowData, icons: pictogramRows },
+    layer: [
+      // 1) Barra de fondo: llega hasta el valor exacto
+      {
+        data: { name: "rows" },
+        mark: { type: "bar", height: 20, cornerRadiusEnd: 4 },
+        encoding: {
+          y: yEnc,
+          x: Object.assign(xEnc("CALIDAD", {
+            grid: true,
+            values: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+            labelFontSize: 11, labelFont: "Montserrat",
+            title: "Índice General de Calidad (0 a 100 puntos)",
+            titleFontSize: 12, titleFontWeight: 700, titleFont: "Montserrat"
+          })),
+          color: { field: "COLOR", type: "nominal", scale: null },
+          opacity: { condition: { param: "hover", value: 0.42 }, value: 0.2 }
         }
       },
-      "x": {
-        "field": "UNIDAD_PUNTOS",
-        "type": "quantitative",
-        "title": "Promedio de Índice General de Calidad (cada ícono = 10 pts)",
-        "scale": { "domain": [0, 80] },
-        "axis": {
-          "grid": false,
-          "values": [0, 10, 20, 30, 40, 50, 60, 70, 80],
-          "labelFontSize": 11,
-          "titleFontSize": 12,
-          "titleFontWeight": 700
+      // 2) Íconos (1 ícono = 10 puntos)
+      {
+        data: { name: "icons" },
+        mark: { type: "image", width: 19, height: 19 },
+        encoding: {
+          y: yEnc,
+          x: xEnc("UNIDAD_PUNTOS", null),
+          url: { field: "ICONO_URL", type: "nominal" },
+          opacity: dim(1, 0.35)
         }
       },
-      "url": {
-        "field": "ICONO_URL",
-        "type": "nominal"
+      // 3) Número exacto al final de la barra
+      {
+        data: { name: "rows" },
+        mark: { type: "text", align: "left", dx: 6, fontSize: 11, fontWeight: 700, color: "#602C2C", font: "Montserrat" },
+        encoding: {
+          y: yEnc,
+          x: xEnc("LABEL_X", null),
+          text: { field: "CALIDAD", type: "quantitative", format: ".1f" },
+          opacity: dim(1, 0.35)
+        }
       },
-      "tooltip": [
-        { "field": "COMUNA", "type": "nominal", "title": "Comuna" },
-        { "field": "CALIDAD", "type": "quantitative", "title": "Índice General Calidad", "format": ".2f" },
-        { "field": "ICONOS_MOSTRADOS", "type": "quantitative", "title": "Íconos mostrados" }
-      ]
-    }
+      // 4) Capa invisible de toda la fila: recibe el cursor y muestra el tooltip
+      {
+        data: { name: "rows" },
+        params: [{
+          name: "hover",
+          select: { type: "point", fields: ["COMUNA"], on: "mouseover", clear: "mouseout" }
+        }],
+        mark: { type: "bar", height: { band: 1 }, color: "#602C2C", opacity: 0.01, cursor: "pointer" },
+        encoding: {
+          y: yEnc,
+          x: { datum: 0, type: "quantitative", scale: xScale, axis: null },
+          x2: { datum: 100 },
+          tooltip: [
+            { field: "COMUNA", type: "nominal", title: "Comuna" },
+            { field: "CALIDAD_TXT", type: "nominal", title: "Índice de calidad" },
+            { field: "CATEGORIA", type: "nominal", title: "Categoría" },
+            { field: "ICONOS", type: "quantitative", title: "Íconos (≈ 10 pts c/u)" }
+          ]
+        }
+      }
+    ]
   };
 
   if (typeof vegaEmbed !== "undefined") {
-    vegaEmbed("#vis", spec, { "mode": "vega-lite", "actions": false }).catch(error => {
+    vegaEmbed("#vis", spec, { mode: "vega-lite", actions: false, renderer: "svg" }).catch(error => {
       visEl.innerHTML = `<div style="color:#602C2C;font-weight:700;">Error al cargar la visualización: ${error.message}</div>`;
     });
   } else {
